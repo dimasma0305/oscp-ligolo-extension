@@ -24,12 +24,12 @@ Run the Ligolo proxy and manage its tunnels separately on Kali.
 
 ## Release workflow
 
-Pull requests and pushes to `main` build and validate an unsigned package. A semantic version tag, such as `v1.0.1`, builds, signs, and publishes `ligolo-start.tar.gz` and `ligolo-start.minisig`. Configure the repository secret `MINISIGN_PRIVATE_KEY` with this extension's Minisign key before tagging. The workflow downloads the pinned Ligolo Windows agent v0.9.2 and verifies its SHA-256 before building.
+Pull requests and pushes to `main` build and validate an unsigned package. A semantic version tag, such as `v1.0.2`, builds, signs, and publishes `ligolo-start.tar.gz` and `ligolo-start.minisig`. Configure the repository secret `MINISIGN_PRIVATE_KEY` with this extension's Minisign key before tagging. The builder downloads the official Ligolo Windows agent v0.9.2 automatically and verifies its SHA-256.
 
 For a local signed build on Kali with MinGW and Minisign installed:
 
 ```sh
-python3 build_extension.py --agent /path/to/windows/agent.exe
+python3 build_extension.py
 ```
 
-The signing key stays at `~/.config/oscp-ligolo-armory/minisign.key` outside this repository. The catalog pins the corresponding public key. The package embeds the Ligolo agent, so installation needs no local `agent.exe` or HTTP server.
+The verified agent is cached in `dist/`. Pass `--agent /path/to/agent.exe` only to use a local binary. The signing key stays at `~/.config/oscp-ligolo-armory/minisign.key` outside this repository. The catalog pins the corresponding public key. The package embeds the Ligolo agent, so installation needs no local `agent.exe` or HTTP server.

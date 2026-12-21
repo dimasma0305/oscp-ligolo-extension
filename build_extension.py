@@ -11,11 +11,19 @@ import re
 import shutil
 import subprocess
 import tarfile
+import urllib.request
+import zipfile
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-WORKSPACE = ROOT.parents[2]
+AGENT_VERSION = "0.9.2"
+AGENT_URL = (
+    "https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.2/"
+    "ligolo-ng_agent_0.9.2_windows_amd64.zip"
+)
+AGENT_ZIP_SHA256 = "bf1e02df68f5bbae9fb8da65f423f0da1537381298730d943cc7dc2fa95cdd39"
+AGENT_EXE_SHA256 = "1c7581cb54dab15b61cc8b5fee944d12f8cf96510f993637b91ce57aecbacaa0"
 
 
 def run(*args, cwd=None):
@@ -30,22 +38,48 @@ def add_file(archive, name, data):
     archive.addfile(entry, io.BytesIO(data))
 
 
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def resolve_agent(override, dist):
+    if override:
+        agent = override.expanduser().resolve()
+        if not agent.is_file():
+            raise FileNotFoundError(f"Ligolo agent missing: {agent}")
+        return agent
+
+    cached = dist / f"ligolo-ng-v{AGENT_VERSION}-agent.exe"
+    if cached.is_file() and sha256(cached.read_bytes()) == AGENT_EXE_SHA256:
+        print(f"Using verified Ligolo agent: {cached}")
+        return cached
+
+    print(f"Downloading official Ligolo agent v{AGENT_VERSION}...")
+    with urllib.request.urlopen(AGENT_URL, timeout=60) as response:
+        zip_bytes = response.read()
+    if sha256(zip_bytes) != AGENT_ZIP_SHA256:
+        raise RuntimeError("Official Ligolo release archive failed SHA-256 verification")
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+        agent_bytes = archive.read("agent.exe")
+    if sha256(agent_bytes) != AGENT_EXE_SHA256:
+        raise RuntimeError("Ligolo agent.exe failed SHA-256 verification")
+    cached.write_bytes(agent_bytes)
+    return cached
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--agent", type=Path, default=WORKSPACE / "tools/ligolo-ng-0.9.2/agent.exe",
-                        help="path to the Windows x64 Ligolo agent.exe")
+    parser.add_argument("--agent", type=Path,
+                        help="optional path to a Windows x64 agent.exe; otherwise download the verified official release")
     parser.add_argument("--version", help="package version, for example 1.0.1")
     parser.add_argument("--unsigned", action="store_true", help="build without a signing key for CI validation")
     parser.add_argument("--key-dir", type=Path, default=Path.home() / ".config/oscp-ligolo-armory")
     args = parser.parse_args()
     if args.version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
         parser.error("--version must be MAJOR.MINOR.PATCH")
-    agent = args.agent.expanduser().resolve()
-    if not agent.is_file():
-        parser.error(f"Ligolo agent missing: {agent}")
-
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
+    agent = resolve_agent(args.agent, dist)
     staged_agent = dist / "agent.exe"
     resource = dist / "agent.res.o"
     dll = dist / "ligolo.dll"
@@ -65,7 +99,7 @@ def main():
     if args.version:
         manifest["version"] = args.version
     for command in manifest["commands"]:
-        command["files"][0]["sha256"] = hashlib.sha256(dll_bytes).hexdigest()
+        command["files"][0]["sha256"] = sha256(dll_bytes)
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
     (dist / "extension.json").write_bytes(manifest_bytes)
 
