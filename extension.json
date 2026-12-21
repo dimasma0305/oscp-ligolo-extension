@@ -1,0 +1,28 @@
+{
+  "name": "ligolo",
+  "version": "1.0.0",
+  "extension_author": "OSCP workspace",
+  "original_author": "nicocha30",
+  "repo_url": "https://github.com/dimasma0305/oscp-ligolo-extension",
+  "commands": [
+    {
+      "command_name": "ligolo-start",
+      "help": "Start the embedded Ligolo agent from the selected Sliver session",
+      "entrypoint": "LigoloStart",
+      "files": [{"os":"windows","arch":"amd64","path":"ligolo.dll"}],
+      "arguments": [{"name":"callback","type":"string","desc":"Proxy IP:port","optional":false}]
+    },
+    {
+      "command_name": "ligolo-status",
+      "help": "Check the Ligolo agent started by this extension",
+      "entrypoint": "LigoloStatus",
+      "files": [{"os":"windows","arch":"amd64","path":"ligolo.dll"}]
+    },
+    {
+      "command_name": "ligolo-stop",
+      "help": "Stop the Ligolo agent started by this extension",
+      "entrypoint": "LigoloStop",
+      "files": [{"os":"windows","arch":"amd64","path":"ligolo.dll"}]
+    }
+  ]
+}
