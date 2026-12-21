@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import tarfile
@@ -33,8 +34,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agent", type=Path, default=WORKSPACE / "tools/ligolo-ng-0.9.2/agent.exe",
                         help="path to the Windows x64 Ligolo agent.exe")
+    parser.add_argument("--version", help="package version, for example 1.0.1")
+    parser.add_argument("--unsigned", action="store_true", help="build without a signing key for CI validation")
     parser.add_argument("--key-dir", type=Path, default=Path.home() / ".config/oscp-ligolo-armory")
     args = parser.parse_args()
+    if args.version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
+        parser.error("--version must be MAJOR.MINOR.PATCH")
     agent = args.agent.expanduser().resolve()
     if not agent.is_file():
         parser.error(f"Ligolo agent missing: {agent}")
@@ -57,6 +62,8 @@ def main():
     if dll_bytes[:2] != b"MZ":
         raise RuntimeError("compiler did not produce a Windows DLL")
     manifest = json.loads((ROOT / "extension.json").read_text(encoding="utf-8"))
+    if args.version:
+        manifest["version"] = args.version
     for command in manifest["commands"]:
         command["files"][0]["sha256"] = hashlib.sha256(dll_bytes).hexdigest()
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
@@ -68,6 +75,10 @@ def main():
             with tarfile.open(fileobj=compressed, mode="w") as archive:
                 add_file(archive, "extension.json", manifest_bytes)
                 add_file(archive, "ligolo.dll", dll_bytes)
+
+    if args.unsigned:
+        print(f"Unsigned package: {archive_path}")
+        return
 
     key_dir = args.key_dir.expanduser().resolve()
     secret_key = key_dir / "minisign.key"

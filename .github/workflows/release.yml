@@ -1,0 +1,99 @@
+name: Ligolo extension
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 unzip
+      - name: Download pinned Ligolo agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vendor
+          curl -fL --retry 3 -o vendor/agent.zip https://github.com/nicocha30/ligolo-ng/releases/download/v0.9.2/ligolo-ng_agent_0.9.2_windows_amd64.zip
+          echo 'bf1e02df68f5bbae9fb8da65f423f0da1537381298730d943cc7dc2fa95cdd39  vendor/agent.zip' | sha256sum -c -
+          unzip -j vendor/agent.zip agent.exe -d vendor
+          echo '1c7581cb54dab15b61cc8b5fee944d12f8cf96510f993637b91ce57aecbacaa0  vendor/agent.exe' | sha256sum -c -
+      - name: Build unsigned package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            python3 build_extension.py --agent vendor/agent.exe --version "${GITHUB_REF_NAME#v}" --unsigned
+          else
+            python3 build_extension.py --agent vendor/agent.exe --unsigned
+          fi
+          python3 - <<'PY'
+          import hashlib
+          import io
+          import json
+          import tarfile
+          from pathlib import Path
+          package = Path("dist/ligolo-start.tar.gz")
+          with tarfile.open(package, "r:gz") as archive:
+              assert set(archive.getnames()) == {"extension.json", "ligolo.dll"}
+              manifest = json.load(archive.extractfile("extension.json"))
+              dll = archive.extractfile("ligolo.dll").read()
+          assert dll[:2] == b"MZ"
+          assert manifest["commands"][0]["files"][0]["sha256"] == hashlib.sha256(dll).hexdigest()
+          assert json.loads(Path("dist/extension.json").read_text()) == manifest
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ligolo-package
+          path: |
+            dist/ligolo-start.tar.gz
+            dist/extension.json
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ligolo-package
+          path: dist
+      - name: Install Minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Sign and verify package
+        shell: bash
+        env:
+          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$MINISIGN_PRIVATE_KEY"
+          umask 077
+          key="$RUNNER_TEMP/ligolo.minisign.key"
+          printf '%s' "$MINISIGN_PRIVATE_KEY" > "$key"
+          manifest_b64="$(base64 -w0 dist/extension.json)"
+          minisign -S -W -s "$key" -m dist/ligolo-start.tar.gz -x dist/ligolo-start.minisig -t "$manifest_b64" -q
+          minisign -V -m dist/ligolo-start.tar.gz -x dist/ligolo-start.minisig -P 'RWT2KOLEdDvTpXUQ4R3mAFL3G0tReNsKaSe+9hHenutxqtl+0aGZNbrc' -q
+      - name: Publish signed package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/ligolo-start.tar.gz dist/ligolo-start.minisig --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/ligolo-start.tar.gz dist/ligolo-start.minisig --title "Ligolo extension $GITHUB_REF_NAME" --notes "Signed Sliver extension package." --latest
+          fi
